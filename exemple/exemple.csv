@@ -1,0 +1,11 @@
+fisier,x,y,diagnostic_real,grad_gleason
+ProstateX-0000_Finding1.png,123,231,malign,3
+ProstateX-0001_Finding1.png,111,201,malign,1
+ProstateX-0019_Finding1.png,129,228,malign,2
+ProstateX-0041_Finding1.png,107,238,malign,2
+ProstateX-0094_Finding1.png,139,174,malign,3
+ProstateX-0007_Finding1.png,142,199,benign,-
+ProstateX-0010_Finding1.png,112,213,benign,-
+ProstateX-0011_Finding1.png,149,205,benign,-
+ProstateX-0017_Finding1.png,145,235,benign,-
+ProstateX-0027_Finding1.png,117,245,benign,-

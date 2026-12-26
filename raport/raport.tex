@@ -1,0 +1,322 @@
+\documentclass[11pt,a4paper]{article}
+% ====== DE COMPLETAT ======
+\newcommand{\autor}{[Nume Prenume]}
+\newcommand{\grupa}{[Grupa]}
+% se compileaza cu XeLaTeX (in Overleaf: Menu > Compiler > XeLaTeX)
+\newcommand{\linkrepo}{https://github.com/andreeastefanescu/eigen-leziuni-prostata}
+% ==========================
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{fontspec}
+\setmainfont{Latin Modern Roman}
+\setmonofont{Latin Modern Mono}
+\renewcommand{\figurename}{Figura}\renewcommand{\tablename}{Tabelul}\renewcommand{\refname}{Bibliografie}
+\hyphenpenalty=10000 \exhyphenpenalty=10000 \emergencystretch=3em  % fara silabisire englezeasca
+\usepackage{amsmath,amssymb,amsthm,graphicx,booktabs,xcolor,caption,enumitem,microtype}
+\usepackage[hidelinks]{hyperref}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=3pt}
+\theoremstyle{plain}
+\newtheorem{teorema}{Teorema}
+\newtheorem{prop}{Propoziția}
+\theoremstyle{definition}
+\newtheorem{defi}{Definiția}
+\newtheorem*{obs}{Observație}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\M}{\mathcal{M}}
+\newcommand{\T}{^{T}}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\unu}{\mathbf 1}
+\DeclareMathOperator{\Tr}{Tr}
+\DeclareMathOperator{\rang}{rang}
+\DeclareMathOperator{\Col}{Col}
+\DeclareMathOperator{\Ker}{Ker}
+\DeclareMathOperator{\Row}{Row}
+\DeclareMathOperator{\diag}{diag}
+\DeclareMathOperator{\sgn}{sgn}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\begin{document}\renewcommand{\proofname}{Demonstrație}
+\begin{titlepage}
+\centering
+{\large Academia de Studii Economice din București\\
+Facultatea de Cibernetică, Statistică și Informatică Economică\\
+Inteligență artificială aplicată în economie și afaceri\par}
+\vfill
+{\large Proiect la Algebra liniară pentru inteligență artificială\par}\vspace{8mm}
+{\LARGE\bfseries De la eigenfaces la eigen-leziuni\par}\vspace{4mm}
+{\Large Clasificarea leziunilor prostatice în benigne și maligne\\ din imagini RMN, prin SVD, PCA și pseudoinversa Moore--Penrose\par}
+\vfill
+{\large \autor, \grupa\\[2mm] Anul I, 2026--2027\par}\vspace{10mm}
+{\large Codul sursă (GitHub):\\[1mm] \href{\linkrepo}{\texttt{\linkrepo}}\par}
+\vfill
+\end{titlepage}
+
+\section{Problema și ideea}
+
+Algoritmul \emph{eigenfaces} din Cursul~9 transformă o imagine cu o față într-un punct dintr-un spațiu cu puține dimensiuni și o recunoaște după poziția acelui punct. În acest proiect păstrăm algoritmul și schimbăm obiectul: în locul fețelor folosim decupaje din imagini RMN ale prostatei, centrate pe o leziune suspectă, iar în locul întrebării „cine este?” punem întrebarea „leziunea este benignă sau malignă?”.
+
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+Recunoaștere facială (Cursul 9) & Proiectul de față\\
+\midrule
+imagine cu o față, $64\times64$ & decupaj de $40\times40$ mm centrat pe leziune, $64\times64$\\
+fața medie $\mu$ & leziunea medie $\mu$\\
+eigenfaces $v_1,\dots,v_k$ & eigen-leziuni $v_1,\dots,v_k$\\
+identitatea celui mai apropiat vecin & verdict benign / malign\\
+„non-față” (distanța $d_{\text{face}}$) & „nu seamănă cu o leziune prostatică”\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{De ce RMN și nu radiografie.} Pe o radiografie obișnuită cancerul de prostată nu se distinge. Investigația folosită, cea din tema de cercetare a Cursului~9, este rezonanța magnetică multiparametrică; imaginile ei sunt tot alb-negru. Folosim harta ADC (coeficientul aparent de difuzie), care arată cât de liber se mișcă apa în țesut. În tumori celulele sunt dense, apa se mișcă greu, iar zona apare mai închisă la culoare.
+
+\section{Datele}
+
+Folosim setul public PROSTATEx \cite{litjens,tcia}, cu leziunile conturate de experți în \cite{cuocolo}: $299$ de leziuni de la $200$ de pacienți. Din secțiunea în care leziunea are aria maximă decupăm un pătrat de $40\times 40$ mm, readus la $64\times64$ pixeli. Valorile ADC din intervalul fix $[0,3000]\cdot10^{-6}\,\mathrm{mm^2/s}$ sunt trecute liniar în $[0,1]$, deci aceeași nuanță de gri înseamnă aceeași difuzie la orice pacient.
+
+\paragraph{Eticheta.} \textbf{Malign} ($y=1$, $112$ leziuni) înseamnă cancer confirmat prin biopsie, cu grad Gleason (ISUP) $1$--$5$. \textbf{Benign} ($y=0$, $187$ de leziuni) înseamnă leziune fără cancer raportat. Multe dintre acestea aveau suspiciune mică și nu au fost biopsiate, așa că eticheta „benign” este prezumată, nu dovedită.
+
+\begin{figure}[ht]\centering
+\includegraphics[width=\textwidth]{figuri/fig_exemple.png}
+\caption{Primele leziuni din setul de antrenare și media fiecărei clase. În media leziunilor maligne centrul este vizibil mai închis (ADC scăzut).}\label{fig:ex}
+\end{figure}
+
+\section{Fundamentul teoretic}
+
+\subsection{SVD și pseudoinversa}
+
+Pentru $A\in\M_{m\times n}(\R)$ de rang $r$ folosim descompunerea SVD compactă (Cursul~8)
+\[
+A=U_r\Sigma_rV_r\T=\sum_{i=1}^r\sigma_iu_iv_i\T,\qquad U_r\T U_r=V_r\T V_r=I_r,\quad \sigma_1\ge\dots\ge\sigma_r>0 .
+\]
+
+\begin{teorema}[Moore--Penrose]\label{t:mp}
+Pentru orice $A\in\M_{m\times n}(\R)$ există o unică matrice $A^+\in\M_{n\times m}(\R)$ cu
+\textup{(1)} $AA^+A=A$, \textup{(2)} $A^+AA^+=A^+$, \textup{(3)} $(AA^+)\T=AA^+$, \textup{(4)} $(A^+A)\T=A^+A$. În plus, $A^+=V_r\Sigma_r^{-1}U_r\T$.
+\end{teorema}
+\begin{proof}
+\emph{Existența.} Fie $G=V_r\Sigma_r^{-1}U_r\T$. Atunci $AG=U_r\Sigma_rV_r\T V_r\Sigma_r^{-1}U_r\T=U_rU_r\T$ și, analog, $GA=V_rV_r\T$. Ambele sunt simetrice, deci (3) și (4) au loc. Apoi $AGA=U_rU_r\T U_r\Sigma_rV_r\T=A$ și $GAG=V_rV_r\T V_r\Sigma_r^{-1}U_r\T=G$.
+
+\emph{Unicitatea.} Fie $B$ și $C$ două matrice care satisfac (1)--(4). Avem
+\[
+AB=(ACA)B=(AC)(AB)=(AC)\T(AB)\T=\bigl((AB)(AC)\bigr)\T=\bigl((ABA)C\bigr)\T=(AC)\T=AC,
+\]
+iar analog $BA=B(ACA)=(BA)(CA)=\bigl((CA)(BA)\bigr)\T=\bigl(C(ABA)\bigr)\T=(CA)\T=CA$. Prin urmare
+$B=BAB=B(AC)=(BA)C=CAC=C$.
+\end{proof}
+
+\begin{teorema}[cele mai mici pătrate]\label{t:ls}
+Fie $b\in\R^m$ și $x^+=A^+b$. Atunci $x^+$ minimizează $\norm{Ax-b}_2$ și, dintre toți minimizanții, are norma minimă și este singurul cu această normă.
+\end{teorema}
+\begin{proof}
+$AA^+=U_rU_r\T$ este proiectorul ortogonal pe $\Col(A)$, deci $Ax^+-b=-(I-AA^+)b\perp\Col(A)$. Pentru orice $x$, din teorema lui Pitagora,
+\[
+\norm{Ax-b}_2^2=\norm{A(x-x^+)}_2^2+\norm{Ax^+-b}_2^2\ \ge\ \norm{Ax^+-b}_2^2,
+\]
+cu egalitate dacă și numai dacă $x-x^+\in\Ker(A)$. Dar $x^+=V_r(\Sigma_r^{-1}U_r\T b)\in\Row(A)=\Ker(A)^\perp$, deci pentru orice alt minimizant $\norm{x}_2^2=\norm{x^+}_2^2+\norm{x-x^+}_2^2>\norm{x^+}_2^2$.
+\end{proof}
+
+\subsection{PCA: cel mai bun subspațiu de dimensiune \texorpdfstring{$k$}{k}}
+
+Fie $X\in\M_{m\times n}(\R)$ matricea datelor, cu o imagine vectorizată pe fiecare linie ($n=64^2=4096$), $\mu=\frac1mX\T\unu_m$ media și $X_c=X-\unu_m\mu\T$ matricea centrată.
+
+\begin{prop}\label{p:rang}
+$\unu_m\T X_c=0$, deci $\rang(X_c)\le m-1$ și fiecare vector singular stâng $u_i$ cu $\sigma_i>0$ are suma componentelor egală cu zero.
+\end{prop}
+\begin{proof}
+$\unu_m\T X_c=\unu_m\T X-m\mu\T=0$. Coloanele lui $X_c$ sunt așadar în hiperplanul $\unu_m^\perp$, de dimensiune $m-1$, iar $u_i=\frac1{\sigma_i}X_cv_i\in\Col(X_c)\subseteq\unu_m^\perp$.
+\end{proof}
+
+Consecința practică: avem cel mult $m-1=225$ de direcții utile, nu $4096$. De aceea nu construim matricea de covarianță $4096\times4096$, ci aplicăm SVD direct lui $X_c$.
+
+\begin{teorema}[optimalitatea PCA; Eckart--Young--Mirsky, norma Frobenius]\label{t:eym}
+Fie $X_c=\sum_{i=1}^r\sigma_iu_iv_i\T$, $1\le k<r$ și $V_k=[v_1,\dots,v_k]$. Atunci:
+\begin{enumerate}[label=\textup{(\alph*)}]
+\item pentru orice $Q\in\M_{n\times k}(\R)$ cu $Q\T Q=I_k$ avem $\norm{X_c-X_cQQ\T}_F^2\ge\sum_{i>k}\sigma_i^2$, cu egalitate pentru $Q=V_k$;
+\item pentru orice $B$ cu $\rang(B)\le k$ avem $\norm{X_c-B}_F^2\ge\sum_{i>k}\sigma_i^2$, deci $X_c^{(k)}=\sum_{i\le k}\sigma_iu_iv_i\T$ este cea mai bună aproximare de rang cel mult $k$.
+\end{enumerate}
+\end{teorema}
+\begin{proof}
+(a) $P=QQ\T$ este proiector ortogonal, deci $\norm{X_c-X_cP}_F^2=\norm{X_c}_F^2-\norm{X_cQ}_F^2$. Completăm $v_1,\dots,v_r$ la o bază ortonormală a lui $\R^n$ și punem $\sigma_j=0$ pentru $j>r$. Atunci
+\[
+\norm{X_cQ}_F^2=\Tr(Q\T X_c\T X_cQ)=\sum_{j=1}^n\sigma_j^2p_j,\qquad p_j=\norm{Q\T v_j}_2^2 .
+\]
+Avem $0\le p_j\le1$ (coloanele lui $Q$ sunt ortonormale) și $\sum_jp_j=\norm{Q}_F^2=k$. Cum $\sigma_j^2$ este descrescător,
+\[
+\sum_{j\le k}\sigma_j^2-\sum_j\sigma_j^2p_j=\sum_{j\le k}\sigma_j^2(1-p_j)-\sum_{j>k}\sigma_j^2p_j\ge\sigma_k^2\Bigl(k-\sum_{j\le k}p_j-\sum_{j>k}p_j\Bigr)=0 .
+\]
+Deci $\norm{X_cQ}_F^2\le\sum_{j\le k}\sigma_j^2$, cu egalitate pentru $Q=V_k$.
+
+(b) Fie $\rang(B)\le k$ și $Q$ o matrice cu $k$ coloane ortonormale al căror spațiu conține $\Row(B)$; cu $P=QQ\T$ avem $B=BP$. Scriem $X_c-B=X_c(I-P)+(X_cP-B)P$. Cei doi termeni sunt ortogonali în produsul scalar Frobenius, fiindcă $(I-P)P=0$. Rezultă $\norm{X_c-B}_F^2\ge\norm{X_c-X_cP}_F^2$ și aplicăm (a).
+\end{proof}
+
+Vectorii $v_1,\dots,v_k$, rearanjați ca imagini $64\times64$, sunt \textbf{eigen-leziunile}. Ponderea varianței păstrate este $\eta_k=\sum_{i\le k}\sigma_i^2\big/\sum_{i\le r}\sigma_i^2$.
+
+\subsection{Proiecția unei leziuni noi}
+
+\begin{prop}\label{p:proj}
+Fie $\varphi=x-\mu$. Coordonatele optime ale lui $\varphi$ în baza $V_k$, adică $z=\argmin_{w}\norm{V_kw-\varphi}_2$, sunt $z=V_k^+\varphi=V_k\T\varphi$. Notând $\hat x=\mu+V_kz$ și $d(x)=\norm{x-\hat x}_2$, avem $\norm{\varphi}_2^2=\norm{z}_2^2+d(x)^2$.
+\end{prop}
+\begin{proof}
+$V_k\T V_k=I_k$, deci $\Ker(V_k)=\{0\}$ și $V_k^+=(V_k\T V_k)^{-1}V_k\T=V_k\T$; optimalitatea și unicitatea vin din Teorema~\ref{t:ls}. $P=V_kV_k\T$ verifică $P^2=P=P\T$, deci $P\varphi\perp(I-P)\varphi$ și relația este teorema lui Pitagora, cu $\norm{P\varphi}_2=\norm{V_kz}_2=\norm{z}_2$.
+\end{proof}
+
+\subsection{Fereastra gaussiană}
+
+Leziunea este în centrul decupajului, iar marginile conțin vezică, rect sau os. Înlocuim fiecare imagine $x$ cu $Wx$, unde $W=\diag(w_1,\dots,w_n)$, $w_p=e^{-\rho_p^2/(2s^2)}$, $\rho_p$ este distanța pixelului $p$ până la centru, iar $s=9$ pixeli ($\approx5{,}6$ mm). Matricea $W$ este inversabilă și $\norm{Wx-Wx'}_2^2=(x-x')\T W^2(x-x')$. Prin urmare, toată teoria de mai sus rămâne valabilă, dar distanțele sunt măsurate cu produsul scalar definit de matricea pozitiv definită $W^2$. În continuare $x$ înseamnă imaginea deja ponderată.
+
+\subsection{De la recunoaștere la verdict}\label{s:clas}
+
+Regula din curs este cel mai apropiat vecin (1-NN): $i^*=\argmin_i\norm{z-z_i}_2$. Pentru o persoană este potrivită, pentru că mai multe poze ale ei sunt apropiate între ele. Două tumori diferite nu au însă de ce să fie aproape identice. De aceea folosim și un clasificator liniar, construit tot cu pseudoinversa.
+
+Fie $t=y-\bar y\,\unu_m$ etichetele centrate și $Z=X_cV_k=U_k\Sigma_k$ scorurile PCA. Căutăm $\alpha\in\R^k$ cu $Z\alpha\approx t$ în sensul celor mai mici pătrate.
+
+\begin{prop}[clasificatorul prin pseudoinversă]\label{p:clas}
+\begin{enumerate}[label=\textup{(\alph*)}]
+\item Soluția este $\alpha=Z^+t=\Sigma_k^{-1}U_k\T t$, adică $\alpha_i=\dfrac{u_i\T t}{\sigma_i}$.
+\item Pentru o leziune nouă, $\alpha\T z=\beta\T\varphi$, unde
+$\displaystyle \beta=V_k\alpha=\bigl(X_c^{(k)}\bigr)^{+}t=\sum_{i=1}^k\frac{u_i\T t}{\sigma_i}\,v_i$ .
+\item Dacă $\bar z_1,\bar z_0$ sunt mediile scorurilor $z_i$ ale leziunilor maligne ($m_1$) și benigne ($m_0$), atunci
+$\alpha\T(\bar z_1-\bar z_0)=\bigl(\tfrac1{m_1}+\tfrac1{m_0}\bigr)\norm{U_k\T t}_2^2\ge0$.
+\item Cu $r_i=u_i\T t/\norm t_2$, care este coeficientul de corelație dintre modul $i$ și diagnostic, fracțiunea din $\norm{t}_2^2$ explicată de model este $R^2=\sum_{i=1}^kr_i^2$.
+\end{enumerate}
+\end{prop}
+\begin{proof}
+(a) $\sigma_k>0$, deci $Z=U_k\Sigma_kI_k$ este chiar o descompunere SVD compactă și Teorema~\ref{t:mp} dă $Z^+=\Sigma_k^{-1}U_k\T$. Optimalitatea este Teorema~\ref{t:ls}.
+(b) $\alpha\T z=\alpha\T V_k\T\varphi=(V_k\alpha)\T\varphi$, iar $X_c^{(k)}=U_k\Sigma_kV_k\T$ are pseudoinversa $V_k\Sigma_k^{-1}U_k\T$.
+(c) Din Propoziția~\ref{p:rang}, $Z\T\unu_m=0$, adică $m_1\bar z_1+m_0\bar z_0=0$, și $Z\T t=Z\T y=m_1\bar z_1$. Atunci $\bar z_1-\bar z_0=\bar z_1+\frac{m_1}{m_0}\bar z_1=\bigl(\frac1{m_1}+\frac1{m_0}\bigr)Z\T t$, iar $\alpha\T Z\T t=t\T U_k\Sigma_k^{-1}\Sigma_kU_k\T t=\norm{U_k\T t}_2^2$.
+(d) $Z\alpha=U_kU_k\T t$ este proiecția lui $t$, deci $R^2=\norm{U_kU_k\T t}_2^2/\norm t_2^2=\sum_i r_i^2$. Vectorii $u_i$ și $t$ au media zero (Propoziția~\ref{p:rang}) și $\norm{u_i}_2=1$, deci $r_i$ este coeficientul de corelație.
+\end{proof}
+
+Punctul (c) arată că scorul este orientat corect: în medie, pe antrenare, leziunile maligne au scor cel puțin la fel de mare ca cele benigne. Punem pragul la mijloc, ceea ce dă regula de decizie
+\begin{equation}\label{e:dec}
+\text{scor}(x)=\beta\T(x-\mu)-\tau,\quad \tau=\tfrac12\,\alpha\T(\bar z_1+\bar z_0),\qquad
+\text{MALIGN}\iff\text{scor}(x)>0 .
+\end{equation}
+Punctul (b) spune că verdictul este un simplu produs scalar cu imaginea $\beta$, pe care o putem privi (Figura~\ref{fig:eig}).
+
+\paragraph{Respingerea imaginilor nepotrivite.} Preluăm regula tripartită din Cursul~9. Dacă $d(x)$ sau distanța până la cel mai apropiat vecin $\varepsilon_{\min}=\min_i\norm{z-z_i}_2$ depășește pragul propriu, programul nu dă verdict. Pragurile sunt percentilele 99 ale distanțelor obținute prin validare încrucișată. Se respinge separat orice imagine aproape uniformă, pentru că o imagine complet neagră trecea de ambele praguri: $\varphi=-\mu$ este bine aproximat de $v_1$.
+
+\section{Algoritmul și protocolul de evaluare}
+
+\begin{enumerate}
+\item Se construiește $X$ (decupaj, scalare, fereastra $W$), apoi $\mu$ și $X_c$.
+\item Se calculează SVD: $X_c=U\Sigma V\T$; se rețin $V_k$ și $Z=U_k\Sigma_k$.
+\item Se calculează $\alpha=\Sigma_k^{-1}U_k\T t$, $\beta=V_k\alpha$ și pragul $\tau$.
+\item Pentru o imagine nouă: $z=V_k\T(x-\mu)$; se verifică $d(x)$ și $\varepsilon_{\min}$; se aplică \eqref{e:dec}.
+\end{enumerate}
+
+\paragraph{Evaluarea.} Împărțim \emph{pacienții}, nu imaginile, pentru ca două leziuni ale aceluiași om să nu ajungă și la antrenare, și la test. Antrenare: $226$ de leziuni. Test: $73$ de leziuni ($26$ maligne) de la $51$ de pacienți. Numărul $k$ și clasificatorul se aleg numai pe antrenare, prin validare încrucișată cu 5 grupe, repetată de 3 ori; $\mu$, $V_k$ și pragul se recalculează la fiecare pas. Măsurăm:
+\begin{itemize}
+\item \textbf{sensibilitatea}: ce fracțiune din leziunile maligne este găsită;
+\item \textbf{specificitatea}: ce fracțiune din cele benigne este recunoscută ca atare; media celor două este acuratețea echilibrată;
+\item \textbf{AUC}: probabilitatea ca o leziune malignă aleasă la întâmplare să aibă scor mai mare decât una benignă ($0{,}5$ = ghicit, $1$ = perfect).
+\end{itemize}
+Un singur test de $73$ de leziuni depinde mult de noroc, așa că repetăm toată procedura pe 20 de împărțiri diferite.
+
+\section{Rezultate}
+
+\begin{figure}[ht]\centering
+\includegraphics[width=.94\textwidth]{figuri/fig_alegere_k.png}
+\caption{Stânga: varianța explicată. Dreapta: AUC la validarea încrucișată. Cel mai bun este clasificatorul prin pseudoinversă cu $k=5$.}\label{fig:k}
+\end{figure}
+
+\begin{figure}[ht]\centering
+\includegraphics[width=\textwidth]{figuri/fig_eigenleziuni.png}
+\caption{Leziunea medie, primele 5 eigen-leziuni (cu varianța explicată) și imaginea discriminantă $\beta$. Semnul fiecărui $v_i$ este ales astfel încât roșu să tragă spre malign când pixelul este luminos, iar albastru când este întunecat.}\label{fig:eig}
+\end{figure}
+
+Validarea alege $k=5$ (AUC $0{,}82$), care păstrează $73\%$ din varianță: $4096$ de pixeli devin $5$ numere. Pragul de $95\%$ din curs ar cere mult mai multe componente, dar acestea descriu detalii care nu ajută la diagnostic. Eigen-leziunile se pot interpreta: $v_1$ măsoară cât de întunecat este centrul, $v_2$ și $v_3$ compară sus cu jos și stânga cu dreapta, iar $v_4$ compară centrul cu inelul din jur.
+
+\begin{table}[ht]\centering\small
+\caption{Rezultate. Testul unic are în paranteze drepte intervalul de încredere 95\% (bootstrap pe pacienți); ultimele două coloane sunt media $\pm$ abaterea standard pe 20 de împărțiri. La testul unic, 1-NN folosește valoarea lui $k$ aleasă pentru el la validare ($k=2$). Cifrele sunt calculate fără filtrul de respingere.}\label{tab}
+\begin{tabular}{lccccc}
+\toprule
+& \multicolumn{3}{c}{Testul unic (73 leziuni)} & \multicolumn{2}{c}{20 de împărțiri}\\
+\cmidrule(lr){2-4}\cmidrule(lr){5-6}
+Metoda & AUC & Sensib. & Specif. & AUC & Acur. echilibrată\\
+\midrule
+PCA + pseudoinversă ($k=5$) & $0{,}77\ [0{,}65;\,0{,}88]$ & $20/26$ & $23/47$ & $0{,}81\pm0{,}07$ & $0{,}73\pm0{,}07$\\
+PCA + 1-NN (regula din curs) & $0{,}66\ [0{,}55;\,0{,}77]$ & $15/26$ & $35/47$ & $0{,}67\pm0{,}06$ & $0{,}67\pm0{,}06$\\
+Reper: media ADC în centru & $0{,}75\ [0{,}63;\,0{,}87]$ & $19/26$ & $27/47$ & $0{,}82\pm0{,}05$ & $0{,}73\pm0{,}06$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[ht]\centering
+\includegraphics[width=.92\textwidth]{figuri/fig_scoruri_test.png}
+\caption{Scorurile celor 73 de leziuni de test. Clasele se separă parțial: majoritatea leziunilor maligne sunt în dreapta pragului, dar și jumătate dintre cele benigne.}\label{fig:sc}
+\end{figure}
+
+\paragraph{Ce arată cifrele.}
+\begin{itemize}
+\item Metoda învață ceva real: AUC $\approx0{,}8$ este mult peste ghicit. Clasificatorul prin pseudoinversă depășește regula 1-NN ($0{,}81$ față de $0{,}67$ în medie).
+\item Pe testul unic găsește $20$ din $26$ de leziuni maligne, dar dă și $24$ de alarme false din $47$. Acuratețea simplă este $43/73=59\%$, sub cei $64\%$ pe care i-ar obține un program care răspunde mereu „benign”; acela nu ar găsi însă niciun cancer. De aceea acuratețea simplă nu este o măsură bună aici. Pe cele 20 de împărțiri sensibilitatea medie este $0{,}79$, iar specificitatea medie $0{,}67$.
+\item PCA nu depășește reperul simplu „media ADC în centru”. Explicația este în date: primul scor PCA are corelația $0{,}97$ (în modul) cu această medie. Algoritmul a \emph{descoperit singur} mărimea pe care o urmăresc și medicii, dar nu a găsit mult în plus.
+\item Dacă separăm cancerul clinic semnificativ (Gleason $\ge7$) de rest, problema devine mai grea: AUC $0{,}63\ [0{,}47;\,0{,}78]$ pe testul unic și $0{,}73\pm0{,}06$ pe 20 de împărțiri.
+\item Respingerea funcționează pentru zgomot, tablă de șah, imagini negre sau albe ($100\%$ respinse) și elimină doar $2$ din $73$ de leziuni de test. Dintre imaginile T2 respinge însă numai $27\%$, deci utilizatorul trebuie să știe că programul așteaptă o hartă ADC.
+\end{itemize}
+
+\begin{figure}[ht]\centering
+\includegraphics[width=\textwidth]{figuri/fig_reconstructie.png}
+\caption{Reconstrucția $\hat x=\mu+V_kV_k\T(x-\mu)$ a unei leziuni de test (imaginea ponderată) și eroarea relativă, pentru mai multe valori ale lui $k$.}\label{fig:rec}
+\end{figure}
+
+\section{Legătura cu tema de cercetare din Cursul 9}
+
+\paragraph{Există moduri singulare asociate cancerului?} Propoziția~\ref{p:clas}(d) oferă un criteriu direct: corelația $r_i$ dintre modul $u_i$ și diagnostic. Am testat primele 20 de moduri pe antrenare cu $5000$ de permutări ale etichetelor, comparând fiecare $|r_i|$ cu maximul pe toate modurile, ceea ce corectează pentru testarea multiplă. \emph{Un singur mod} este semnificativ: primul ($|r_1|=0{,}43$, $p=0{,}0002$). El nu este însă \emph{exclusiv} al cancerului, fiindcă și unele leziuni benigne sunt întunecate în centru.
+
+\begin{figure}[ht]\centering
+\includegraphics[width=.85\textwidth]{figuri/fig_moduri.png}
+\caption{Corelația absolută dintre fiecare mod singular și diagnostic (antrenare).}\label{fig:mod}
+\end{figure}
+
+\paragraph{Robust PCA.} Am descompus fiecare decupaj $A=L+S$ rezolvând
+$\min\norm L_*+\lambda\norm S_1$, $\lambda=1/\sqrt{64}$ \cite{candes}, cu algoritmul IALM \cite{lin}. Acesta alternează doi pași:
+\[
+L\leftarrow U\,\mathcal S_{1/\rho}(\Sigma)\,V\T,\qquad S\leftarrow\mathcal S_{\lambda/\rho}\bigl(A-L+Y/\rho\bigr),\qquad \mathcal S_\theta(a)=\sgn(a)\max(|a|-\theta,0),
+\]
+unde $U\Sigma V\T$ este SVD-ul lui $A-S+Y/\rho$, $Y$ este matricea multiplicatorilor, iar $\rho>0$ parametrul de penalizare.
+\begin{prop}
+$\mathcal S_\theta(a)$ este unicul minimizant al funcției $f(s)=\theta|s|+\frac12(s-a)^2$, $\theta>0$.
+\end{prop}
+\begin{proof}
+$f$ este strict convexă și tinde la infinit, deci are un unic minimizant. Dacă $a>\theta$, punctul $s=a-\theta>0$ verifică $f'(s)=\theta+s-a=0$. Cazul $a<-\theta$ este simetric. Dacă $|a|\le\theta$, atunci $f(s)-f(0)=\theta|s|+\frac12s^2-as\ge(\theta-|a|)|s|\ge0$, deci minimul este în $0$.
+\end{proof}
+Rezultatul analog pentru matrice, cu prag aplicat valorilor singulare, este demonstrat în \cite{cai}. Folosind ca scor intensitatea lui $S$ în centrul leziunii (cu semn schimbat) obținem AUC $=0{,}61$ pe toate leziunile, sub PCA. Figura~\ref{fig:rpca} arată de ce: leziunea este o zonă întinsă și netedă, deci intră în $L$, iar $S$ reține punctele izolate.
+
+\begin{figure}[ht]\centering
+\includegraphics[width=.6\textwidth]{figuri/fig_rpca.png}
+\caption{Robust PCA pe o leziune malignă de test.}\label{fig:rpca}
+\end{figure}
+
+\paragraph{Ce nu putem răspunde.} Separarea inflamației de hiperplazie și cancer cere leziuni etichetate ca inflamație. PROSTATEx nu are această etichetă, deci nu facem nicio afirmație despre ea. Extensia tensorială (T2, ADC, DWI într-un tensor, cu HOSVD) rămâne o continuare naturală.
+
+\section{Limite și concluzii}
+
+\begin{itemize}
+\item \textbf{Poziția leziunii este dată.} Programul nu caută leziunea, ci o evaluează pe cea indicată de utilizator. La fel, eigenfaces presupune fețe deja aliniate.
+\item \textbf{Datele provin din aceeași sursă}, iar eticheta „benign” este în mare parte prezumată. Pe alte aparate performanța poate scădea.
+\item \textbf{Alegeri preliminare.} Harta ADC (în locul T2) și lățimea ferestrei $W$ au fost alese prin explorare pe o împărțire anterioară, care se suprapune parțial cu testul final. Rezultatele pot fi de aceea ușor optimiste.
+\item \textbf{Nu este un instrument medical.} Cu aproximativ un cancer din cinci ratat și multe alarme false, programul nu poate înlocui medicul sau biopsia.
+\end{itemize}
+
+Algoritmul eigenfaces se transferă pe imagini medicale fără modificări de teorie: aceeași centrare, același SVD, aceeași proiecție prin pseudoinversă. Rezultatul este modest, dar poate fi explicat până la ultimul pas: verdictul este produsul scalar dintre imagine și $\beta=\bigl(X_c^{(k)}\bigr)^+t$, iar $\beta$ arată că programul caută, în esență, un centru întunecat.
+
+\paragraph{Codul.} Depozitul \href{\linkrepo}{\texttt{\linkrepo}} conține datele prelucrate, codul, modelul, imaginile de probă și teste care verifică numeric Teoremele~\ref{t:mp} și~\ref{t:eym} și Propozițiile~\ref{p:proj} și~\ref{p:clas}.
+
+\begin{thebibliography}{99}\small
+\bibitem{c8} D.-P. Covei, \emph{Cursul 8: Descompunerea în valori singulare (SVD)}, CSIE, ASE București, 2026.
+\bibitem{c9} D.-P. Covei, \emph{Cursul 9: Pseudoinversa Moore--Penrose, PCA și recunoașterea facială (Eigenfaces)}, CSIE, ASE București, 2026.
+\bibitem{sk} L. Sirovich, M. Kirby, Low-dimensional procedure for the characterization of human faces, \emph{J. Opt. Soc. Am. A} 4(3), 519--524, 1987.
+\bibitem{tp} M. Turk, A. Pentland, Eigenfaces for recognition, \emph{J. Cognitive Neuroscience} 3(1), 71--86, 1991.
+\bibitem{ey} C. Eckart, G. Young, The approximation of one matrix by another of lower rank, \emph{Psychometrika} 1, 211--218, 1936.
+\bibitem{pen} R. Penrose, A generalized inverse for matrices, \emph{Proc. Cambridge Philos. Soc.} 51, 406--413, 1955.
+\bibitem{candes} E. Candès, X. Li, Y. Ma, J. Wright, Robust principal component analysis?, \emph{J. ACM} 58(3), art. 11, 2011.
+\bibitem{lin} Z. Lin, M. Chen, Y. Ma, The augmented Lagrange multiplier method for exact recovery of corrupted low-rank matrices, arXiv:1009.5055, 2010.
+\bibitem{cai} J.-F. Cai, E. Candès, Z. Shen, A singular value thresholding algorithm for matrix completion, \emph{SIAM J. Optim.} 20(4), 1956--1982, 2010.
+\bibitem{litjens} G. Litjens et al., Computer-aided detection of prostate cancer in MRI, \emph{IEEE Trans. Med. Imaging} 33, 1083--1092, 2014.
+\bibitem{tcia} G. Litjens et al., ProstateX Challenge data, The Cancer Imaging Archive, 2017. DOI: 10.7937/K9TCIA.2017.MURS5CL.
+\bibitem{cuocolo} R. Cuocolo et al., Quality control and whole-gland, zonal and lesion annotations for the PROSTATEx challenge public dataset, \emph{Eur. J. Radiol.}, 109647, 2021. Date: \url{https://github.com/rcuocolo/PROSTATEx_masks} (CC BY 4.0).
+\end{thebibliography}
+\end{document}

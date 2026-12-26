@@ -1,0 +1,5 @@
+299 leziuni, 200 pacienti; k ales = 5
+test pseudoinversa  AUC=0.768 [0.65 0.88] sens=0.77 spec=0.49 echil=0.63
+test 1-NN           AUC=0.661 [0.55 0.77] sens=0.58 spec=0.74 echil=0.66
+test media ADC      AUC=0.753 [0.63 0.87] sens=0.73 spec=0.57 echil=0.65
+20 de impartiri: {'auc': [0.807, 0.066], 'sens': [0.793, 0.088], 'spec': [0.666, 0.087], 'echil': [0.729, 0.069], 'auc_1nn': [0.671, 0.058], 'echil_1nn': [0.671, 0.058], 'auc_medie': [0.818, 0.05], 'echil_medie': [0.727, 0.055]}
